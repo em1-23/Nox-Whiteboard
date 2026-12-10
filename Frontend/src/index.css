@@ -68,42 +68,58 @@ html{
   will-change: transform;
 }
 
-.floatingicon.cursor-block {
-  border-radius: 2px;
-}
-
-.floatingicon.cursor-select {
-  width: 24px !important;
-  height: 24px !important;
+.floatingicon.cursor-tool-icon {
+  display: grid;
+  place-items: center;
+  overflow: visible;
   border: 0;
   border-radius: 0;
-  font-size: 20px;
+  background: transparent !important;
+  font-size: var(--tool-icon-size);
 }
 
-.floatingicon.cursor-select i {
-  filter: drop-shadow(0 1px 1px var(--Color));
+.floatingicon.cursor-tool-icon > i {
+  display: block;
+  color: currentColor;
+  line-height: 1;
+  filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--Color) 75%, transparent));
 }
 
-.floatingicon.cursor-shape-square {
-  border-radius: 0;
+.floatingicon.cursor-tool-pen-fancy > i {
+  rotate: 45deg;
 }
 
-.floatingicon.cursor-shape-circle {
+.floatingicon.cursor-tool-marker > i {
+  scale: 1.65 1;
+}
+
+.floatingicon.cursor-tool-broom > i {
+  rotate: -35deg;
+}
+
+.cursor-splash {
+  position: absolute;
+  left: calc(50% - var(--cursor-anchor-x, 0px));
+  top: calc(50% - var(--cursor-anchor-y, 0px));
+  width: 20px;
+  height: 20px;
+  transform: translate(-50%, -50%);
+  border: 2px solid currentColor;
   border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: cursor-splash .24s ease-out;
 }
 
-.floatingicon.cursor-shape-play {
-  border: 0;
-  background: currentColor !important;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
-
-.floatingicon.cursor-text {
-  width: auto !important;
-  min-width: 1px;
-  border: 0;
-  border-left: 2px solid currentColor;
-  border-radius: 0;
+@keyframes cursor-splash {
+  from {
+    scale: .35;
+    opacity: .7;
+  }
+  to {
+    scale: 1.4;
+    opacity: 0;
+  }
 }
 
 .header {
@@ -247,10 +263,6 @@ html{
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.line-text-preview {
-  font-family: "Alexandria", sans-serif;
 }
 
 .selection-editor {

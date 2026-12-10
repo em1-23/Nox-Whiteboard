@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 
 function LeftSlide({ onToolChange, onColorChange, brushWidth, onBrushWidthChange, zoom }) {
   const [activeTool, setActiveTool] = useState(null);
-  const [cursorAvailable, setCursorAvailable] = useState(false);
   const [openMenu, setOpenMenu] = useState(null);
   const [selectedInline, setSelectedInline] = useState({});
   const [activeColor, setActiveColor] = useState(
@@ -18,6 +17,8 @@ function LeftSlide({ onToolChange, onColorChange, brushWidth, onBrushWidthChange
   const colorInputRef = useRef(null);
   const cursorRef = useRef(null);
   const pointerPositionRef = useRef({ x: 0, y: 0 });
+  const cursorAnchorRef = useRef({ x: 0, y: 0 });
+  const splashTimeoutRef = useRef(null);
 
   useEffect(() => {
     onToolChange?.(activeTool);
@@ -28,10 +29,11 @@ function LeftSlide({ onToolChange, onColorChange, brushWidth, onBrushWidthChange
   }, [activeColor, onColorChange]);
 
   const Icons = [
-    { id: "arrow-pointer" },
-    { id: "pen-fancy" },
+    { id: "pen-fancy", cursorShape: "cursor-pen-nib" },
     { id: "marker" },
     { id: "pencil" },
+    { id: "eraser", cursorShape: "eraser-patch" },
+    { id: "broom", cursorShape: "eraser-object" },
     {
       id: "shapes",
       cursorIcon: { id: "plus" },
@@ -45,55 +47,107 @@ function LeftSlide({ onToolChange, onColorChange, brushWidth, onBrushWidthChange
       id: "heading",
       cursorIcon: { id: "i-cursor" },
     },
-    { id: "highlighter" },
     { id: "palette", inline: colors },
   ];
 
   useEffect(() => {
-    const hasTouchInput = navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
-    setCursorAvailable(!hasTouchInput);
-  }, []);
-
-  useEffect(() => {
-    const shouldHideSystemCursor = Boolean(activeTool && cursorAvailable);
+    const shouldHideSystemCursor = Boolean(
+      activeTool && window.matchMedia('(pointer: fine)').matches
+    );
     document.documentElement.classList.toggle('whiteboard-tool-active', shouldHideSystemCursor);
 
     return () => {
       document.documentElement.classList.remove('whiteboard-tool-active');
     };
-  }, [activeTool, cursorAvailable]);
+  }, [activeTool]);
 
   useEffect(() => {
-    if (!cursorAvailable) return undefined;
     let frameId = 0;
 
-    const handlePointerMove = (event) => {
-      if (event.pointerType === 'touch') return;
-      pointerPositionRef.current = { x: event.clientX, y: event.clientY };
+    const positionCursor = (x, y) => {
+      pointerPositionRef.current = { x, y };
       if (frameId) return;
       frameId = window.requestAnimationFrame(() => {
         const cursor = cursorRef.current;
         if (cursor) {
-          const { x, y } = pointerPositionRef.current;
-          cursor.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+          const { x: offsetX, y: offsetY } = cursorAnchorRef.current;
+          const { x: pointerX, y: pointerY } = pointerPositionRef.current;
+          cursor.style.transform = `translate3d(${pointerX + offsetX}px, ${pointerY + offsetY}px, 0) translate(-50%, -50%)`;
         }
         frameId = 0;
       });
     };
 
+    const moveCursor = (x, y) => {
+      positionCursor(x, y);
+    };
+
+    const handlePointerMove = (event) => moveCursor(event.clientX, event.clientY);
+    const handleMouseMove = (event) => moveCursor(event.clientX, event.clientY);
+    const handleTouchMove = (event) => {
+      const touch = event.touches[0];
+      if (touch) moveCursor(touch.clientX, touch.clientY);
+    };
+
+    const handlePointerDown = (event) => {
+      moveCursor(event.clientX, event.clientY);
+      const cursor = cursorRef.current;
+      if (!cursor || !activeTool) return;
+      window.clearTimeout(splashTimeoutRef.current);
+      cursor.querySelector('.cursor-splash')?.remove();
+      const splash = document.createElement('span');
+      splash.className = 'cursor-splash';
+      cursor.append(splash);
+    };
+
+    const handleTouchStart = (event) => {
+      const touch = event.touches[0];
+      if (touch) moveCursor(touch.clientX, touch.clientY);
+    };
+
+    const handlePointerUp = () => {
+      const cursor = cursorRef.current;
+      if (!cursor || !activeTool) return;
+      window.clearTimeout(splashTimeoutRef.current);
+      splashTimeoutRef.current = window.setTimeout(() => {
+        cursor.querySelector('.cursor-splash')?.remove();
+      }, 240);
+    };
+
+    const handlePointerCancel = () => {
+      const cursor = cursorRef.current;
+      if (!cursor) return;
+      window.clearTimeout(splashTimeoutRef.current);
+      cursor.querySelector('.cursor-splash')?.remove();
+    };
+
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('touchmove', handleTouchMove, { passive: true });
+    window.addEventListener('touchstart', handleTouchStart, { passive: true });
+    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp, { passive: true });
+    window.addEventListener('pointercancel', handlePointerCancel, { passive: true });
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
       if (frameId) window.cancelAnimationFrame(frameId);
+      window.clearTimeout(splashTimeoutRef.current);
     };
-  }, [cursorAvailable]);
+  }, [activeTool]);
 
   useEffect(() => {
     const cursor = cursorRef.current;
-    if (!activeTool || !cursor || !cursorAvailable) return;
+    if (!activeTool || !cursor) return;
     const { x, y } = pointerPositionRef.current;
-    cursor.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
-  }, [activeTool, cursorAvailable]);
+    const { x: offsetX, y: offsetY } = cursorAnchorRef.current;
+    cursor.style.transform = `translate3d(${x + offsetX}px, ${y + offsetY}px, 0) translate(-50%, -50%)`;
+  }, [activeTool, brushWidth, zoom]);
 
   useEffect(() => {
     if (!activeTool) return undefined;
@@ -179,12 +233,31 @@ function LeftSlide({ onToolChange, onColorChange, brushWidth, onBrushWidthChange
 
   const selectedToolId = activeTool?.parentId || activeTool?.id;
   const previewWidth = selectedToolId === 'pen-fancy' ? 1 : brushWidth;
-  const previewSize = Math.max(1, previewWidth * zoom * (selectedToolId === 'marker' ? 2 : 1));
   const previewHeight = Math.max(1, previewWidth * zoom);
-  const isSelectionTool = selectedToolId === 'arrow-pointer';
+  const isPenTool = ['pen-fancy', 'marker', 'pencil'].includes(selectedToolId);
+  const penIconSize = Math.max(20, (brushWidth * zoom) / 2);
+  const cursorIconSize = isPenTool
+    ? penIconSize
+    : selectedToolId === 'eraser'
+      ? Math.max(18, previewWidth * zoom)
+      : 20;
+  const cursorWidth = selectedToolId === 'eraser' ? previewWidth * zoom : cursorIconSize;
+  const cursorHeight = selectedToolId === 'eraser' ? previewHeight : cursorIconSize;
   const isShapeTool = selectedToolId === 'shapes';
   const previewShape = isShapeTool ? activeTool.selectedShape?.id : null;
-  const isBlockTool = selectedToolId === 'marker' || selectedToolId === 'highlighter';
+  const cursorIcon = isShapeTool ? activeTool.selectedShape : activeTool;
+  const cursorType = cursorIcon?.type || 'solid';
+  const cursorAnchor = isPenTool
+    ? {
+        x: selectedToolId === 'pen-fancy'
+          ? penIconSize / 2
+          : selectedToolId === 'marker'
+            ? penIconSize * 0.825
+            : penIconSize / 2,
+        y: selectedToolId === 'pen-fancy' ? 0 : -penIconSize / 2,
+      }
+    : { x: 0, y: 0 };
+  cursorAnchorRef.current = cursorAnchor;
 
   return (
     <>
@@ -307,27 +380,26 @@ function LeftSlide({ onToolChange, onColorChange, brushWidth, onBrushWidthChange
         </div>
       </div>
 
-      {activeTool && cursorAvailable && (
+      {activeTool && (
         <div
           ref={cursorRef}
           className={[
             'floatingicon',
-            isSelectionTool ? 'cursor-select' : '',
-            isShapeTool ? `cursor-shape cursor-shape-${previewShape}` : '',
-            isBlockTool ? 'cursor-block' : '',
-            selectedToolId === 'heading' ? 'cursor-text' : '',
+            'cursor-tool-icon',
+            `cursor-tool-${selectedToolId}`,
+            isShapeTool ? `cursor-shape-${previewShape}` : '',
           ].filter(Boolean).join(' ')}
           style={{
-            width: `${previewSize}px`,
-            height: `${previewHeight}px`,
-            backgroundColor: isShapeTool || selectedToolId === 'heading' ? 'transparent' : activeColor,
-            borderColor: activeColor,
+            width: `${cursorWidth}px`,
+            height: `${cursorHeight}px`,
+            '--tool-icon-size': `${cursorIconSize}px`,
+            '--cursor-anchor-x': `${cursorAnchor.x}px`,
+            '--cursor-anchor-y': `${cursorAnchor.y}px`,
             color: activeColor,
-            opacity: selectedToolId === 'highlighter' ? 0.35 : selectedToolId === 'pencil' ? 0.8 : 1,
           }}
           aria-hidden="true"
         >
-          {isSelectionTool && <i className="fa-solid fa-arrow-pointer" />}
+          <i className={`fa-${cursorType} fa-${cursorIcon?.id || selectedToolId}`} />
         </div>
       )}
     </>

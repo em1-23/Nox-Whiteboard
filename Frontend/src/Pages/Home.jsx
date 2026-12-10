@@ -76,7 +76,7 @@ function drawStroke(context, action) {
   context.lineCap = 'round';
   context.lineJoin = 'round';
   context.setLineDash(action.lineStyle === 'dashed' ? [strokeWidth * 3, strokeWidth * 2] : []);
-  context.globalAlpha = toolId === 'highlighter' ? 0.25 : toolId === 'pencil' ? 0.8 : 1;
+  context.globalAlpha = toolId === 'pencil' ? 0.8 : 1;
 
   if (points.length === 1) {
     context.beginPath();
@@ -93,13 +93,18 @@ function drawStroke(context, action) {
 
   context.globalAlpha = 1;
   context.setLineDash([]);
-  if (action.text) drawTextAlongPath(context, action);
 }
 
 function drawShape(context, action) {
   const { start, end, shape, color, width } = action;
   const shapeWidth = end.x - start.x;
   const shapeHeight = end.y - start.y;
+  const centerX = start.x + shapeWidth / 2;
+  const centerY = start.y + shapeHeight / 2;
+  context.save();
+  context.translate(centerX, centerY);
+  context.rotate((action.rotation || 0) * Math.PI / 180);
+  context.translate(-centerX, -centerY);
   context.beginPath();
   context.strokeStyle = color;
   context.lineWidth = width;
@@ -126,107 +131,7 @@ function drawShape(context, action) {
 
   context.stroke();
   context.setLineDash([]);
-}
-
-function getPointAlongPath(points, distance) {
-  let traversed = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const start = points[index - 1];
-    const end = points[index];
-    const segmentLength = Math.hypot(end.x - start.x, end.y - start.y);
-    if (traversed + segmentLength >= distance) {
-      const progress = segmentLength === 0 ? 0 : (distance - traversed) / segmentLength;
-      return {
-        x: start.x + (end.x - start.x) * progress,
-        y: start.y + (end.y - start.y) * progress,
-        angle: Math.atan2(end.y - start.y, end.x - start.x),
-      };
-    }
-    traversed += segmentLength;
-  }
-  const end = points.at(-1);
-  const previous = points.at(-2) || end;
-  return {
-    x: end.x,
-    y: end.y,
-    angle: Math.atan2(end.y - previous.y, end.x - previous.x),
-  };
-}
-
-function drawTextAlongPath(context, action) {
-  const points = action.points;
-  if (!points?.length || !action.text) return;
-  const fontSize = action.fontSize || Math.max(14, action.width * 4);
-  context.font = `${fontSize}px Alexandria, sans-serif`;
-  context.fillStyle = action.color;
-
-  if (points.length === 1) {
-    context.fillText(action.text, points[0].x, points[0].y - action.width);
-    return;
-  }
-
-  const textWidth = context.measureText(action.text).width;
-  const pathLength = points.slice(1).reduce(
-    (length, point, index) => length + Math.hypot(point.x - points[index].x, point.y - points[index].y),
-    0
-  );
-  if (/[\u0600-\u08ff]/u.test(action.text)) {
-    const textCanvas = document.createElement('canvas');
-    const textContext = textCanvas.getContext('2d');
-    textContext.font = context.font;
-    textContext.direction = 'rtl';
-    textContext.textAlign = 'center';
-    const padding = 3;
-    const textHeight = Math.ceil(fontSize * 2);
-    textCanvas.width = Math.ceil(textWidth + padding * 2);
-    textCanvas.height = textHeight;
-    textContext.font = context.font;
-    textContext.direction = 'rtl';
-    textContext.textAlign = 'center';
-    textContext.textBaseline = 'middle';
-    textContext.fillStyle = action.color;
-    textContext.fillText(action.text, textCanvas.width / 2, textHeight / 2);
-
-    const scale = pathLength > 0 ? Math.min(1, pathLength / textWidth) : 1;
-    const renderedWidth = textWidth * scale;
-    const startDistance = Math.max(0, (pathLength - renderedWidth) / 2);
-    const sliceWidth = 3;
-    for (let offset = 0; offset < textWidth; offset += sliceWidth) {
-      const sourceWidth = Math.min(sliceWidth, textWidth - offset);
-      const distance = startDistance + (offset + sourceWidth / 2) * scale;
-      const position = getPointAlongPath(points, Math.min(distance, pathLength));
-      const destinationWidth = sourceWidth * scale + 0.5;
-      context.save();
-      context.translate(position.x, position.y);
-      context.rotate(position.angle);
-      context.drawImage(
-        textCanvas,
-        padding + offset,
-        0,
-        sourceWidth,
-        textHeight,
-        -destinationWidth / 2,
-        -textHeight / 2 - action.width,
-        destinationWidth,
-        textHeight
-      );
-      context.restore();
-    }
-    return;
-  }
-
-  let distance = Math.max(0, (pathLength - textWidth) / 2);
-
-  for (const character of action.text) {
-    const characterWidth = context.measureText(character).width;
-    const position = getPointAlongPath(points, Math.min(distance + characterWidth / 2, pathLength));
-    context.save();
-    context.translate(position.x, position.y);
-    context.rotate(position.angle);
-    context.fillText(character, -characterWidth / 2, -Math.max(action.width, fontSize * 0.15));
-    context.restore();
-    distance += characterWidth;
-  }
+  context.restore();
 }
 
 function drawAction(context, action) {
@@ -288,7 +193,14 @@ function updateOverlayPath(element, action, selected = false) {
   element.setAttribute('stroke', selected ? 'var(--SpecialColor)' : action.color);
   element.setAttribute('stroke-width', String(selected ? Math.max(strokeWidth + 3, 5) : strokeWidth));
   element.setAttribute('stroke-dasharray', selected ? '8 6' : action.lineStyle === 'dashed' ? `${strokeWidth * 3} ${strokeWidth * 2}` : '');
-  element.setAttribute('opacity', selected ? '0.95' : action.toolId === 'highlighter' ? '0.35' : action.toolId === 'pencil' ? '0.8' : '1');
+  element.setAttribute('opacity', selected ? '0.95' : action.toolId === 'pencil' ? '0.8' : '1');
+  if (action.type === 'shape') {
+    const centerX = (action.start.x + action.end.x) / 2;
+    const centerY = (action.start.y + action.end.y) / 2;
+    element.setAttribute('transform', `rotate(${action.rotation || 0} ${centerX} ${centerY})`);
+  } else {
+    element.removeAttribute('transform');
+  }
 }
 
 function translateObject(object, dx, dy) {
@@ -313,6 +225,7 @@ function distanceToSegment(point, start, end) {
 }
 
 function isPointOnObject(object, point, tolerance) {
+  if (object.toolId === 'eraser') return false;
   if (object.type === 'stroke') {
     const strokeWidth = object.toolId === 'marker' ? object.width * 2 : object.width;
     if (object.points.length === 1) {
@@ -322,34 +235,40 @@ function isPointOnObject(object, point, tolerance) {
       index > 0 && distanceToSegment(point, start, object.points[index - 1]) <= tolerance + strokeWidth / 2
     ));
   }
-
-  if (object.type === 'shape') {
-    const minX = Math.min(object.start.x, object.end.x) - tolerance;
-    const maxX = Math.max(object.start.x, object.end.x) + tolerance;
-    const minY = Math.min(object.start.y, object.end.y) - tolerance;
-    const maxY = Math.max(object.start.y, object.end.y) + tolerance;
-    return point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY;
+  if (object.type === 'text') {
+    const width = Math.max(object.fontSize, object.text.length * object.fontSize * 0.6);
+    return point.x >= object.point.x - tolerance
+      && point.x <= object.point.x + width + tolerance
+      && point.y >= object.point.y - object.fontSize - tolerance
+      && point.y <= object.point.y + tolerance;
   }
-
-  const width = Math.max(object.fontSize, object.text.length * object.fontSize * 0.6);
-  return point.x >= object.point.x - tolerance
-    && point.x <= object.point.x + width + tolerance
-    && point.y >= object.point.y - object.fontSize - tolerance
-    && point.y <= object.point.y + tolerance;
+  if (object.type !== 'shape') return false;
+  const centerX = (object.start.x + object.end.x) / 2;
+  const centerY = (object.start.y + object.end.y) / 2;
+  const angle = -(object.rotation || 0) * Math.PI / 180;
+  const dx = point.x - centerX;
+  const dy = point.y - centerY;
+  const localPoint = {
+    x: centerX + dx * Math.cos(angle) - dy * Math.sin(angle),
+    y: centerY + dx * Math.sin(angle) + dy * Math.cos(angle),
+  };
+  const minX = Math.min(object.start.x, object.end.x) - tolerance;
+  const maxX = Math.max(object.start.x, object.end.x) + tolerance;
+  const minY = Math.min(object.start.y, object.end.y) - tolerance;
+  const maxY = Math.max(object.start.y, object.end.y) + tolerance;
+  return localPoint.x >= minX && localPoint.x <= maxX && localPoint.y >= minY && localPoint.y <= maxY;
 }
 
 function Home() {
   const canvasRef = useRef(null);
   const drawingRef = useRef(null);
+  const redrawFrameRef = useRef(0);
   const previewPathRef = useRef(null);
   const selectionPathRef = useRef(null);
-  const textPathRef = useRef(null);
   const objectsRef = useRef([]);
   const historyRef = useRef([]);
   const nextObjectIdRef = useRef(0);
   const selectedObjectRef = useRef(null);
-  const textEditRef = useRef(null);
-  const textDraftRef = useRef('');
   const [activeTool, setActiveTool] = useState(null);
   const [activeColor, setActiveColor] = useState(
     () => getComputedStyle(document.documentElement).getPropertyValue('--BackgroundColor').trim() || '#14213d'
@@ -358,8 +277,6 @@ function Home() {
   const [undoCount, setUndoCount] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [selectedObject, setSelectedObject] = useState(null);
-  const [textDraft, setTextDraft] = useState('');
-  const [isEditingLineText, setIsEditingLineText] = useState(false);
 
   const handleToolChange = useCallback((tool) => setActiveTool(tool), []);
   const handleColorChange = useCallback((color) => setActiveColor(color), []);
@@ -387,12 +304,22 @@ function Home() {
     redrawBoard(canvasRef.current, objectsRef.current, excludeId);
   };
 
+  const scheduleRedraw = () => {
+    if (redrawFrameRef.current) return;
+    redrawFrameRef.current = window.requestAnimationFrame(() => {
+      redrawFrameRef.current = 0;
+      redraw();
+    });
+  };
+
+  useEffect(() => () => {
+    if (redrawFrameRef.current) window.cancelAnimationFrame(redrawFrameRef.current);
+  }, []);
+
   const selectObject = (object) => {
+    if (object?.type !== 'shape') object = null;
     selectedObjectRef.current = object;
     setSelectedObject(object);
-    textDraftRef.current = object?.text || '';
-    setTextDraft(textDraftRef.current);
-    setIsEditingLineText(false);
   };
 
   const recordCommand = (command) => {
@@ -405,7 +332,7 @@ function Home() {
     objectsRef.current = [...objectsRef.current, object];
     if (!alreadyDrawn) drawAction(canvasRef.current.getContext('2d'), object);
     recordCommand({ type: 'add', id: object.id });
-    selectObject(object);
+    selectObject(object.type === 'shape' ? object : null);
     return object;
   };
 
@@ -424,51 +351,9 @@ function Home() {
     return updated;
   };
 
-  const finishTextEdit = () => {
-    const edit = textEditRef.current;
-    if (!edit) return;
-    const object = objectsRef.current.find((item) => item.id === edit.id);
-    const text = textDraftRef.current;
-    textEditRef.current = null;
-    if (object) {
-      const updated = { ...object, text };
-      objectsRef.current = objectsRef.current.map((item) => item.id === edit.id ? updated : item);
-      selectObject(updated);
-      redraw();
-    }
-    if (object && text !== edit.before) {
-      recordCommand({
-        type: 'update',
-        id: edit.id,
-        before: { text: edit.before },
-        after: { text },
-      });
-    }
-    setIsEditingLineText(false);
-  };
-
-  const handleTextChange = (event) => {
-    const object = selectedObjectRef.current;
-    if (!object || object.type !== 'stroke') return;
-    if (!textEditRef.current || textEditRef.current.id !== object.id) {
-      textEditRef.current = { id: object.id, before: object.text || '' };
-      if (object.text) {
-        const clearedObject = { ...object, text: '' };
-        objectsRef.current = objectsRef.current.map((item) => item.id === object.id ? clearedObject : item);
-        selectedObjectRef.current = clearedObject;
-        setSelectedObject(clearedObject);
-        redraw();
-      }
-    }
-    textDraftRef.current = event.target.value;
-    setTextDraft(event.target.value);
-    setIsEditingLineText(true);
-  };
-
   const deleteSelectedObject = () => {
     const object = selectedObjectRef.current;
     if (!object) return;
-    finishTextEdit();
     const index = objectsRef.current.findIndex((item) => item.id === object.id);
     if (index < 0) return;
     objectsRef.current = objectsRef.current.filter((item) => item.id !== object.id);
@@ -478,7 +363,6 @@ function Home() {
   };
 
   const undo = useCallback(() => {
-    finishTextEdit();
     const command = historyRef.current.at(-1);
     if (!command) return;
     historyRef.current = historyRef.current.slice(0, -1);
@@ -499,6 +383,8 @@ function Home() {
         command.object,
         ...objectsRef.current.slice(command.index),
       ];
+    } else if (command.type === 'erase-objects') {
+      objectsRef.current = command.objectsBefore;
     }
 
     setUndoCount(historyRef.current.length);
@@ -515,13 +401,6 @@ function Home() {
   }, [selectedObject]);
 
   useEffect(() => {
-    if (selectedObject) {
-      const path = selectedObject.type === 'stroke' ? getActionPath(selectedObject) : '';
-      textPathRef.current?.setAttribute('d', path);
-    }
-  }, [selectedObject]);
-
-  useEffect(() => {
     const handleUndoShortcut = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -534,21 +413,46 @@ function Home() {
   }, [undo]);
 
   const handlePointerDown = (event) => {
-    if (!activeTool) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const context = canvasRef.current.getContext('2d');
     const point = getCanvasPoint(event);
-    const toolId = activeTool.parentId || activeTool.id;
-    if (toolId === 'arrow-pointer') {
+    const toolId = activeTool?.parentId || activeTool?.id;
+
+    if (!activeTool) {
       const target = [...objectsRef.current].reverse().find(
-        (object) => isPointOnObject(object, point, 10 / zoom)
+        (object) => object.type === 'shape' && isPointOnObject(object, point, 10 / zoom)
       );
       selectObject(target || null);
       drawingRef.current = target
         ? { type: 'move', object: target, start: point, moved: false }
         : null;
-      if (!target) redraw();
+      return;
+    }
+
+    if (toolId === 'broom') {
+      selectObject(null);
+      drawingRef.current = {
+        type: 'erase-objects',
+        objectsBefore: objectsRef.current,
+        removed: new Set(),
+        last: point,
+      };
+      return;
+    }
+
+    if (toolId === 'eraser') {
+      selectObject(null);
+      const action = {
+        type: 'stroke',
+        points: [point],
+        toolId: 'eraser',
+        color: getComputedStyle(document.documentElement).getPropertyValue('--Color').trim() || '#ffffff',
+        width: brushWidth,
+        lineStyle: 'solid',
+      };
+      drawingRef.current = { ...action, type: 'area-eraser', last: point };
+      drawStroke(context, action);
       return;
     }
 
@@ -601,7 +505,7 @@ function Home() {
       context.lineWidth = width;
       context.lineCap = 'round';
       context.lineJoin = 'round';
-      context.globalAlpha = drawing.toolId === 'highlighter' ? 0.25 : drawing.toolId === 'pencil' ? 0.8 : 1;
+      context.globalAlpha = drawing.toolId === 'pencil' ? 0.8 : 1;
 
       const samples = event.getCoalescedEvents?.() || [event];
       context.beginPath();
@@ -616,6 +520,47 @@ function Home() {
       }
       context.stroke();
       context.globalAlpha = 1;
+    }
+
+    if (drawing.type === 'area-eraser') {
+      const context = canvasRef.current.getContext('2d');
+      const action = {
+        ...drawing,
+        type: 'stroke',
+        points: drawing.points,
+      };
+      const samples = event.getCoalescedEvents?.() || [event];
+      for (const sample of samples) {
+        const samplePoint = getCanvasPoint(sample);
+        if (Math.hypot(samplePoint.x - drawing.last.x, samplePoint.y - drawing.last.y) < 0.5) continue;
+        context.beginPath();
+        context.moveTo(drawing.last.x, drawing.last.y);
+        context.lineTo(samplePoint.x, samplePoint.y);
+        context.strokeStyle = drawing.color;
+        context.lineWidth = drawing.width;
+        context.lineCap = 'round';
+        context.lineJoin = 'round';
+        context.stroke();
+        drawing.points.push(samplePoint);
+        drawing.last = samplePoint;
+      }
+    }
+
+    if (drawing.type === 'erase-objects') {
+      const samples = event.getCoalescedEvents?.() || [event];
+      let erasedSomething = false;
+      for (const sample of samples) {
+        const samplePoint = getCanvasPoint(sample);
+        const hit = objectsRef.current.filter((object) => (
+          isPointOnObject(object, samplePoint, Math.max(brushWidth, 10) / zoom)
+        ));
+        if (hit.length) {
+          for (const object of hit) drawing.removed.add(object.id);
+          objectsRef.current = objectsRef.current.filter((object) => !drawing.removed.has(object.id));
+          erasedSomething = true;
+        }
+      }
+      if (erasedSomething) scheduleRedraw();
     }
   };
 
@@ -652,10 +597,35 @@ function Home() {
         width: drawing.width,
         lineStyle: drawing.lineStyle,
         toolId: drawing.toolId,
+        rotation: 0,
       };
       drawShape(canvasRef.current.getContext('2d'), action);
       commitObject(action);
       updateOverlayPath(previewPathRef.current, null);
+    } else if (drawing.type === 'area-eraser') {
+      handlePointerMove(event);
+      commitObject({
+        type: 'stroke',
+        points: drawing.points,
+        toolId: 'eraser',
+        color: drawing.color,
+        width: drawing.width,
+        lineStyle: 'solid',
+      });
+    } else if (drawing.type === 'erase-objects') {
+      handlePointerMove(event);
+      const removedIds = drawing.removed;
+      const removedObjects = drawing.objectsBefore
+        .map((object, index) => ({ object, index }))
+        .filter(({ object }) => removedIds.has(object.id));
+      if (removedObjects.length) {
+        if (redrawFrameRef.current) {
+          window.cancelAnimationFrame(redrawFrameRef.current);
+          redrawFrameRef.current = 0;
+        }
+        redraw();
+        recordCommand({ type: 'erase-objects', objectsBefore: drawing.objectsBefore });
+      }
     } else if (drawing.type === 'stroke') {
       handlePointerMove(event);
       const action = {
@@ -701,10 +671,28 @@ function Home() {
         width: drawing.width,
         lineStyle: drawing.lineStyle,
       });
+    } else if (drawing?.type === 'area-eraser') {
+      commitObject({
+        type: 'stroke',
+        points: drawing.points,
+        toolId: 'eraser',
+        color: drawing.color,
+        width: drawing.width,
+        lineStyle: 'solid',
+      });
     } else if (drawing?.type === 'move') {
       drawing.lastClientX = event.clientX;
       drawing.lastClientY = event.clientY;
       finishMove(drawing);
+    } else if (drawing?.type === 'erase-objects') {
+      if (drawing.removed.size) {
+        if (redrawFrameRef.current) {
+          window.cancelAnimationFrame(redrawFrameRef.current);
+          redrawFrameRef.current = 0;
+        }
+        redraw();
+        recordCommand({ type: 'erase-objects', objectsBefore: drawing.objectsBefore });
+      }
     }
     drawingRef.current = null;
     updateOverlayPath(previewPathRef.current, null);
@@ -736,7 +724,21 @@ function Home() {
   const updateSelectedStyle = (event) => {
     const { name, value } = event.target;
     updateObject(selectedObject.id, {
-      [name]: name === 'width' || name === 'fontSize' ? Number(value) : value,
+      [name]: name === 'width' || name === 'rotation' ? Number(value) : value,
+    });
+  };
+
+  const updateSelectedDimension = (dimension, value) => {
+    if (!selectedObject || selectedObject.type !== 'shape') return;
+    const numericValue = Math.min(BOARD_SIZE, Math.max(1, Number(value)));
+    const coordinate = dimension === 'width' ? 'x' : 'y';
+    const currentSize = selectedObject.end[coordinate] - selectedObject.start[coordinate];
+    const direction = Math.sign(currentSize) || 1;
+    updateObject(selectedObject.id, {
+      end: {
+        ...selectedObject.end,
+        [coordinate]: selectedObject.start[coordinate] + numericValue * direction,
+      },
     });
   };
 
@@ -774,27 +776,6 @@ function Home() {
           >
             <path ref={previewPathRef} className="preview-path" />
             <path ref={selectionPathRef} className="selection-path" />
-            <defs>
-              <path ref={textPathRef} id="whiteboard-line-text-path" />
-            </defs>
-            {isEditingLineText && selectedObject?.type === 'stroke' && (
-              <text
-                className="line-text-preview"
-                fill={selectedObject.color}
-                fontSize={selectedObject.fontSize || Math.max(14, selectedObject.width * 4)}
-                direction={/[\u0600-\u08ff]/u.test(textDraft) ? 'rtl' : 'ltr'}
-                unicodeBidi="plaintext"
-                dy={-Math.max(selectedObject.width, (selectedObject.fontSize || 14) * 0.15)}
-              >
-                <textPath
-                  href="#whiteboard-line-text-path"
-                  startOffset="50%"
-                  textAnchor="middle"
-                >
-                  {textDraft}
-                </textPath>
-              </text>
-            )}
           </svg>
         </div>
       </main>
@@ -804,7 +785,7 @@ function Home() {
           aria-label="تنسيق العنصر المحدد"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <strong>{selectedObject.type === 'shape' ? 'تنسيق الشكل' : 'تنسيق الخط'}</strong>
+          <strong>تنسيق الشكل</strong>
           <label>
             اللون
             <input
@@ -840,33 +821,41 @@ function Home() {
               <option value="dashed">متقطع</option>
             </select>
           </label>
-          {selectedObject.type === 'stroke' && (
-            <>
-              <label>
-                كتابة على المسار
-                <input
-                  type="text"
-                  value={textDraft}
-                  onChange={handleTextChange}
-                  onBlur={finishTextEdit}
-                  placeholder="اكتب على الخط"
-                  aria-label="الكتابة على مسار الخط"
-                />
-              </label>
-              <label>
-                حجم النص
-                <input
-                  type="range"
-                  name="fontSize"
-                  min="12"
-                  max="128"
-                  value={selectedObject.fontSize || Math.max(14, selectedObject.width * 4)}
-                  onChange={updateSelectedStyle}
-                  aria-label="حجم النص على الخط"
-                />
-              </label>
-            </>
-          )}
+          <label>
+            العرض
+            <input
+              type="number"
+              min="1"
+              max={BOARD_SIZE}
+              value={Math.round(Math.abs(selectedObject.end.x - selectedObject.start.x))}
+              onChange={(event) => updateSelectedDimension('width', event.target.value)}
+              aria-label="عرض الشكل"
+            />
+          </label>
+          <label>
+            الارتفاع
+            <input
+              type="number"
+              min="1"
+              max={BOARD_SIZE}
+              value={Math.round(Math.abs(selectedObject.end.y - selectedObject.start.y))}
+              onChange={(event) => updateSelectedDimension('height', event.target.value)}
+              aria-label="ارتفاع الشكل"
+            />
+          </label>
+          <label>
+            الدوران
+            <input
+              type="range"
+              min="-180"
+              max="180"
+              value={selectedObject.rotation || 0}
+              onChange={updateSelectedStyle}
+              name="rotation"
+              aria-label="دوران الشكل"
+            />
+            <output>{selectedObject.rotation || 0}°</output>
+          </label>
           <button type="button" onClick={deleteSelectedObject}>
             <i className="fa-solid fa-trash" aria-hidden="true" />
             حذف
